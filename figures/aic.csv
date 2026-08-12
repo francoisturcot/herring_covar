@@ -1,0 +1,3 @@
+"","Model","Parameters","NegLogLik","AIC","DeltaAIC","LRT","df","p"
+"m","m",137,-2244.672,-4215.345,16.35,NA,NA,NA
+"mev","mev",140,-2255.847,-4231.694,0,22.35,3,"<0.001"
