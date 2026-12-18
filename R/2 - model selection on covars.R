@@ -49,6 +49,44 @@ c(dAIC_vs_null = best$AIC - tab$AIC[tab$model == "null"])
 
 
 
+################ re fit nested
+
+library(wham); library(purrr)
+# 1. nested start: refit any subset from the full-model estimates
+refit_nested <- function(full_fit, incl, cov_names = c("civ", "large", "warm")) {
+  inp <- full_fit$input; inp$par <- full_fit$parList
+  mp  <- array(as.integer(inp$map$Ecov_beta_R), dim(inp$par$Ecov_beta_R))
+  drop <- which(!cov_names %in% incl)
+  inp$par$Ecov_beta_R[1, drop, 1] <- 0; mp[1, drop, 1] <- NA
+  inp$map$Ecov_beta_R <- factor(mp)
+  fit_wham(inp, do.retro = FALSE, do.osa = FALSE, do.sdrep = TRUE, MakeADFun.silent = TRUE)
+}
+# 2. jitter check: n refits from perturbed starts; keep best, report spread
+jitter_fit <- function(fit, n = 10, sd = 0.2, seed = 1) {
+  set.seed(seed)
+  res <- map(1:n, function(i) {
+    p0 <- fit$opt$par + rnorm(length(fit$opt$par), 0, sd * pmax(abs(fit$opt$par), 0.1))
+    tryCatch(nlminb(p0, fit$fn, fit$gr, control = list(iter.max = 1000, eval.max = 1000)),
+             error = function(e) NULL)
+  }) %>% compact()
+  nll <- map_dbl(res, "objective")
+  list(nll = sort(nll), best = res[[which.min(nll)]], improved = min(nll) < fit$opt$objective - 0.01)
+}
+full <- fits[["civ+large+warm"]]$fit
+fits_nested <- map(fits, function(f) if (is.null(f$fit)) NULL else refit_nested(full, f$incl))
+sapply(names(fits), function(nm) c(orig = fits[[nm]]$fit$opt$objective,
+                                   nested = fits_nested[[nm]]$opt$objective))
+jit <- jitter_fit(fits_nested[["warm"]]); jit$nll; jit$improved   # repeat for null and m before final use
+
+
+
+
+
+
+###############
+
+
+
 ###########
 
 

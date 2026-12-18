@@ -1,5 +1,10 @@
+pak::pak("timjmiller/wham")
+
 library(wham) 
 library(tidyverse)
+packageVersion("wham")
+packageVersion("TMB")
+find.package("wham")
 
 # Data load ####
 load("data/data_spring.RData")
