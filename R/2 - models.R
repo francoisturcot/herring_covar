@@ -1,6 +1,11 @@
 
+#select covariates
+ecov_on$use_obs[,2] = 0
+input_ev = set_ecov(input_base, ecov_on)
+ecov$use_obs[,2] = 0
+input_base = set_ecov(input_base, ecov)
 
-
+#run models
 m <- fit_wham(input_base, 
               do.retro = F,  
               n.peels=12,

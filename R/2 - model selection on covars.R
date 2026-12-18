@@ -48,89 +48,47 @@ best_fit <- fits[[best$model]]$fit
 c(dAIC_vs_null = best$AIC - tab$AIC[tab$model == "null"])
 
 
+##################
 
-################ re fit nested
+# Retain converged models with acceptable diagnostics
+cand <- tab %>%
+  filter(
+    converged,
+    hessian,
+    max_grad < 0.01
+  ) %>%
+  arrange(AIC) %>%
+  mutate(
+    dAIC = AIC - min(AIC),
+    rel_likelihood = exp(-0.5 * dAIC),
+    akaike_weight = rel_likelihood / sum(rel_likelihood)
+  )
 
-library(wham); library(purrr)
-# 1. nested start: refit any subset from the full-model estimates
-refit_nested <- function(full_fit, incl, cov_names = c("civ", "large", "warm")) {
-  inp <- full_fit$input; inp$par <- full_fit$parList
-  mp  <- array(as.integer(inp$map$Ecov_beta_R), dim(inp$par$Ecov_beta_R))
-  drop <- which(!cov_names %in% incl)
-  inp$par$Ecov_beta_R[1, drop, 1] <- 0; mp[1, drop, 1] <- NA
-  inp$map$Ecov_beta_R <- factor(mp)
-  fit_wham(inp, do.retro = FALSE, do.osa = FALSE, do.sdrep = TRUE, MakeADFun.silent = TRUE)
-}
-# 2. jitter check: n refits from perturbed starts; keep best, report spread
-jitter_fit <- function(fit, n = 10, sd = 0.2, seed = 1) {
-  set.seed(seed)
-  res <- map(1:n, function(i) {
-    p0 <- fit$opt$par + rnorm(length(fit$opt$par), 0, sd * pmax(abs(fit$opt$par), 0.1))
-    tryCatch(nlminb(p0, fit$fn, fit$gr, control = list(iter.max = 1000, eval.max = 1000)),
-             error = function(e) NULL)
-  }) %>% compact()
-  nll <- map_dbl(res, "objective")
-  list(nll = sort(nll), best = res[[which.min(nll)]], improved = min(nll) < fit$opt$objective - 0.01)
-}
-full <- fits[["civ+large+warm"]]$fit
-fits_nested <- map(fits, function(f) if (is.null(f$fit)) NULL else refit_nested(full, f$incl))
-sapply(names(fits), function(nm) c(orig = fits[[nm]]$fit$opt$objective,
-                                   nested = fits_nested[[nm]]$opt$objective))
-jit <- jitter_fit(fits_nested[["warm"]]); jit$nll; jit$improved   # repeat for null and m before final use
+print(
+  cand %>%
+    select(model, n_cov, k, AIC, dAIC,
+           akaike_weight, sigma_R, betas),
+  n = Inf,
+  width = Inf
+)
 
 
+importance <- cand %>%
+  mutate(
+    civ = grepl("civ", model),
+    large = grepl("large", model),
+    warm = grepl("warm", model)
+  ) %>%
+  summarise(
+    CIV = sum(akaike_weight[civ]),
+    large = sum(akaike_weight[large]),
+    warm = sum(akaike_weight[warm])
+  ) %>%
+  pivot_longer(
+    everything(),
+    names_to = "covariate",
+    values_to = "importance"
+  )
 
-
-
-
-###############
-
-
-
-###########
-
-
-library(TMB); library(tidyverse)
-fit <- fits[["civ+warm"]]$fit
-obj <- fit                                     # WHAM fit is the TMB obj (has $fn, $gr, $env)
-obj$env$tracemgc <- FALSE; obj$env$silent <- TRUE
-par_names <- names(fit$opt$par)
-i_beta    <- which(par_names == "Ecov_beta_R")[1]     # civ = first estimated beta (check order below)
-summary(fit$sdrep, "fixed")[rownames(summary(fit$sdrep, "fixed")) == "Ecov_beta_R", ]
-lc <- rep(0, length(par_names)); lc[i_beta] <- 1
-prof <- tmbprofile(obj, lincomb = lc, h = 0.02, ytol = 3, trace = FALSE)
-ci   <- confint(prof, level = 0.95)
-ci
-ggplot(as.data.frame(prof), aes(parameter, value - min(value))) +
-  geom_line() + geom_hline(yintercept = qchisq(0.95, 1) / 2, linetype = 2) +
-  geom_vline(xintercept = 0, colour = "grey60") +
-  labs(x = expression(beta[civ]), y = "Change in negative log-likelihood") + theme_bw()
-
-
-
-
-
-###############
-
-
-library(wham)
-fcw <- fits[["civ+warm"]]$fit
-fw  <- fits[["warm"]]$fit
-inp <- fcw$input
-inp$par <- fcw$parList                                   # start from civ+warm estimates
-dim(inp$par$Ecov_beta_R)                                 # expect 1 x 3 x 1 (civ = [1,1,1]); adjust if not
-inp$par$Ecov_beta_R[1, 1, 1] <- 0                        # civ effect = 0
-mp <- array(as.integer(inp$map$Ecov_beta_R), dim(inp$par$Ecov_beta_R))
-mp[1, 1, 1] <- NA                                        # fix civ beta (not estimated)
-inp$map$Ecov_beta_R <- factor(mp)
-fw2 <- fit_wham(inp, do.retro = FALSE, do.osa = FALSE, do.sdrep = TRUE, MakeADFun.silent = TRUE)
-aic <- function(x) 2 * x$opt$objective + 2 * length(x$opt$par)
-data.frame(model = c("warm (original)", "warm (restart)", "civ+warm"),
-           nll   = c(fw$opt$objective, fw2$opt$objective, fcw$opt$objective),
-           k     = c(length(fw$opt$par), length(fw2$opt$par), length(fcw$opt$par)),
-           AIC   = c(aic(fw), aic(fw2), aic(fcw)),
-           grad  = c(max(abs(fw$final_gradient)), max(abs(fw2$final_gradient)), max(abs(fcw$final_gradient))),
-           sigma_R = c(exp(fw$parList$log_NAA_sigma[1,1,1]), exp(fw2$parList$log_NAA_sigma[1,1,1]),
-                       exp(fcw$parList$log_NAA_sigma[1,1,1])))
-fw2$parList$Ecov_beta_R                                  # warm beta at the restart optimum
+print(importance)
 
